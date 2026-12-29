@@ -6,8 +6,8 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.129",
     "@mastra/core": "^1.91.0",
+    "@nexo/domain": "*",
     "zod": "^4.6.7"
   }
 }
