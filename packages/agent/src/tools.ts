@@ -242,7 +242,7 @@ export function buildTools(session: TurnSession) {
           if (previous) await session.drafts.cancel(previous.id);
 
           const draft: Draft = {
-            id: `D-${session.newId().slice(0, 3).toUpperCase()}`,
+            id: session.newDraftId(),
             conversationId: session.conversationId,
             action,
             status: 'pendente',

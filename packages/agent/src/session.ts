@@ -37,6 +37,8 @@ export interface TurnSession {
   drafts: DraftStore;
   handoff: HandoffPort;
   newId: () => string;
+  /** Número curto do rascunho, único no banco de quem guarda as conversas. */
+  newDraftId: () => string;
 
   // Produzido durante o turno.
   steps: Step[];

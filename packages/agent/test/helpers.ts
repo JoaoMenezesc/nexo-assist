@@ -110,6 +110,7 @@ export function createWorld(now: Date = new Date()): World {
         drafts,
         handoff: { transfer: async (_id, handoff) => { handoffs.push(handoff); } },
         newId: () => `${(counter += 1).toString(36).padStart(3, '0')}x`,
+        newDraftId: () => `D-${(counter += 1).toString().padStart(3, '0')}`,
         steps: [],
         attachments: [],
         decision: null,

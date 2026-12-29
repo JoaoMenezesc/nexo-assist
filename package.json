@@ -16,5 +16,16 @@
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:tickets": "npm run dev -w @nexo/tickets",
+    "dev:web": "npm run dev -w @nexo/web",
+    "build": "npm run build -w @nexo/web",
+    "start": "node scripts/dev.mjs --start",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",
+    "eval": "tsx --env-file-if-exists=.env scripts/eval.ts"
   }
 }

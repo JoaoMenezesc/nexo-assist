@@ -47,7 +47,13 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
   const agent = new Agent({
     id: 'nexo-assist',
     name: 'Nexo Assist',
-    instructions: INSTRUCTIONS,
+    // O texto fixo (ferramentas e instruções) se repete a cada passo: marcar o cache na Anthropic
+    // reduz custo e espera. Outros provedores ignoram esta opção.
+    instructions: {
+      role: 'system',
+      content: INSTRUCTIONS,
+      providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+    },
     model: options.model,
     tools: buildTools(session),
   });
