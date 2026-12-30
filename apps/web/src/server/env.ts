@@ -10,7 +10,7 @@ const DEV_SECRET = 'nexo-dev-secret-troque-em-producao';
 export const env = {
   ticketsUrl: process.env.TICKETS_URL ?? 'http://localhost:4010',
   ticketsToken: process.env.TICKETS_SERVICE_TOKEN ?? 'dev-token',
-  appDbPath: resolve(process.env.APP_DB_PATH ?? '../../data/app.db'),
+  appDbPath: resolve(/*turbopackIgnore: true*/ process.env.APP_DB_PATH ?? '../../data/app.db'),
   /** Modelo no formato do Mastra: provedor/modelo. A chave vem da variável do provedor. */
   model: process.env.NEXO_MODEL ?? 'anthropic/claude-haiku-5-5',
   minConfidence: number('NEXO_MIN_CONFIDENCE', 0.5),

@@ -79,8 +79,8 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
   try {
     const stream = await agent.stream(messages, {
       maxSteps: options.maxSteps ?? 8,
-      // Teto por passo: as respostas são curtas, e isto limita o custo se o modelo se alongar.
-      modelSettings: { maxOutputTokens: 4000 },
+      // Tetos: as respostas são curtas, e ninguém espera um minuto por uma no chat.
+      modelSettings: { maxOutputTokens: 4000, timeout: { totalMs: 45_000 } },
     });
     for await (const chunk of stream.fullStream) {
       if (chunk.type === 'text-delta') {
