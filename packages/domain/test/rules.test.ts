@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addBusinessDays, addBusinessHours, classifyPriority, dueDate, findDuplicate, slaStatus } from '../src/index.ts';
+import { addBusinessDays, addBusinessHours, classifyPriority, dueDate, findDuplicate, missingFact, slaStatus } from '../src/index.ts';
 import type { Ticket } from '../src/index.ts';
 
 /** Monta um instante no horário de Brasília. */
@@ -21,6 +21,21 @@ describe('prioridade', () => {
   });
   it('é baixa para pedido sem urgência', () => {
     expect(classifyPriority({ type: 'REQ', affected: 'eu', blocked: false, deadlineToday: false }).priority).toBe('Baixa');
+  });
+});
+
+describe('o que falta perguntar', () => {
+  it('pergunta quem é afetado antes de tudo', () => {
+    expect(missingFact({ type: 'INC', affected: null, blocked: true, deadlineToday: true })).toBe('affected');
+  });
+  it('não pergunta o que não muda a prioridade', () => {
+    expect(missingFact({ type: 'INC', affected: 'equipe', blocked: true, deadlineToday: null })).toBeNull();
+    expect(missingFact({ type: 'INC', affected: 'eu', blocked: null, deadlineToday: true })).toBeNull();
+  });
+  it('pergunta quando a resposta mudaria a prioridade', () => {
+    expect(missingFact({ type: 'INC', affected: 'eu', blocked: false, deadlineToday: null })).toBe('deadlineToday');
+    expect(missingFact({ type: 'INC', affected: 'equipe', blocked: null, deadlineToday: true })).toBe('blocked');
+    expect(missingFact({ type: 'REQ', affected: 'eu', blocked: null, deadlineToday: null })).toBe('blocked');
   });
 });
 

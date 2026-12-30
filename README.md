@@ -30,9 +30,9 @@ Para ver a transferência, entre como Ana em uma janela e como Rafael em outra a
 Outros comandos:
 
 ```bash
-npm test             # 48 testes, sem rede e sem chave
+npm test             # 55 testes, sem rede e sem chave
 npm run typecheck
-npm run eval         # 18 conversas contra o modelo de verdade, gasta tokens
+npm run eval         # 20 conversas contra o modelo de verdade, gasta tokens
 npm run build && npm start    # produção, exige SESSION_SECRET no .env
 ```
 
@@ -57,7 +57,7 @@ A cada mensagem o modelo registra primeiro o que entendeu, qual caminho vai segu
 
 O modelo faz o que depende de ler a conversa: entender o pedido, perceber o que falta perguntar, escolher a categoria, escrever o título e a descrição. O que tem resposta exata ficou em código:
 
-- Prioridade: o modelo informa quem é afetado, se o trabalho parou e se há compromisso hoje. A função `classifyPriority` devolve a prioridade.
+- Prioridade: o modelo informa quem é afetado, se o trabalho parou e se há compromisso hoje. A função `classifyPriority` devolve a prioridade. O que o funcionário não contou vai como `nao_informado`, e `missingFact` põe a pergunta na tela só quando a resposta mudaria a prioridade.
 - Prazo: horas e dias úteis, das 8h às 18h, com o plantão de 24 horas para os críticos.
 - Ao montar o rascunho, a ferramenta procura chamado repetido: compara com os chamados abertos e com os resolvidos há até 7 dias. Se achar um parecido, recusa e manda atualizar ou reabrir.
 - Nenhuma ferramenta cria chamado a partir de um rascunho que o funcionário ainda não viu. O botão Confirmar grava direto pelo servidor, sem passar pelo modelo.
@@ -75,7 +75,9 @@ Depois que o modelo responde, `guards.ts` compara o que ele escreveu com o que a
 
 Toda correção aparece no painel da decisão, em "Conferência automática".
 
-Os testes cobrem as regras, o serviço, o cliente HTTP e o fluxo inteiro com um modelo roteirizado: duas confirmações do mesmo rascunho, analista que assume enquanto o agent responde, queda do sistema na hora de gravar, chamado de outra pessoa. O julgamento do modelo é medido à parte, com `npm run eval`: 18 conversas com o que o Anexo A espera de cada uma, incluindo instrução escondida na mensagem e sistema fora do ar. `npm run eval -- --repeat 3` mostra o que oscila.
+Os testes cobrem as regras, o serviço, o cliente HTTP e o fluxo inteiro com um modelo roteirizado: duas confirmações do mesmo rascunho, analista que assume enquanto o agent responde, queda do sistema na hora de gravar, chamado de outra pessoa. O julgamento do modelo é medido à parte, com `npm run eval`: 20 conversas com o que o Anexo A espera de cada uma, incluindo instrução escondida na mensagem e sistema fora do ar. `npm run eval -- --repeat 3` mostra o que oscila.
+
+Em 29/12/2026, com o Claude Haiku 5.5 e três repetições, passaram 60 de 60 conversas, com resposta mediana de 4,3 segundos (a pior levou 8,1) e custo de até US$ 0,0023 por conversa. A primeira rodada tinha passado em 15 de 18. As falhas levaram a três mudanças: atualizar chamado virou uma ferramenta separada, a conferência do texto passou a entender negação ("ainda não abri") e o prompt ficou mais direto nos casos críticos. Numa conversa pelo navegador, o modelo supôs que não havia compromisso no dia, e daí veio o `nao_informado`. Como as mesmas conversas serviram para ajustar o agent, o resultado vale para esses casos e não estima o acerto em conversas novas.
 
 ## Modelo e custo
 

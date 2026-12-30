@@ -113,7 +113,7 @@ function TicketsPanel({ detail }: { detail: Detail }) {
         <p role="alert" className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">O sistema de chamados não respondeu. A lista volta sozinha quando ele estiver no ar.</p>
       ) : (
         <>
-          <p className="mt-0.5 text-xs text-muted">{open} abertos · {tickets.length - open} encerrados</p>
+          <p className="mt-0.5 text-xs text-muted">{open} {open === 1 ? 'aberto' : 'abertos'} · {tickets.length - open} {tickets.length - open === 1 ? 'encerrado' : 'encerrados'}</p>
           {conversation.handoff && (
             <section className="mt-5">
               <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted">Resumo do agent</h3>

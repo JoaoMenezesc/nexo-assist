@@ -12,9 +12,9 @@ function turn(world: World, userText: string, steps: ScriptedStep[], turnNumber 
 }
 
 const vpnDraft = {
-  acao: 'criar', tipo: 'INC', titulo: 'VPN não conecta (erro 809) no Windows 11',
+  tipo: 'INC', titulo: 'VPN não conecta (erro 809) no Windows 11',
   descricao: 'Notebook com Windows 11 não conecta na VPN, erro 809, desde hoje cedo. Reunião com cliente às 14h.',
-  categoria: 'Rede e VPN', afetados: 'eu', trabalho_parado: false, compromisso_no_mesmo_dia: true,
+  categoria: 'Rede e VPN', afetados: 'eu', trabalho_parado: 'nao', compromisso_no_mesmo_dia: 'sim',
 };
 
 describe('central de ajuda', () => {
@@ -83,7 +83,7 @@ describe('abertura de chamado', () => {
     const world = createWorld(NOW);
     const result = await turn(world, 'Meu notebook está lento desde a atualização do Windows', [
       { calls: [decide('abrir_chamado')] },
-      { calls: [{ tool: 'montar_rascunho', args: { ...vpnDraft, titulo: 'Notebook lento após atualização do Windows', descricao: 'Lento desde a atualização do Windows.', categoria: 'Hardware', compromisso_no_mesmo_dia: false } }] },
+      { calls: [{ tool: 'montar_rascunho', args: { ...vpnDraft, titulo: 'Notebook lento após atualização do Windows', descricao: 'Lento desde a atualização do Windows.', categoria: 'Hardware', compromisso_no_mesmo_dia: 'nao' } }] },
       { text: 'Você já tem o INC-20311 sobre isso. Quer que eu acrescente a informação nele?' },
     ]);
     expect(result.steps[0]?.status).toBe('bloqueado');
@@ -91,11 +91,51 @@ describe('abertura de chamado', () => {
     expect(world.drafts.items.size).toBe(0);
   });
 
+  it('mostra a lista a quem pergunta do chamado sem o número, mesmo que o modelo não peça', async () => {
+    const world = createWorld(NOW);
+    const result = await turn(world, 'Como está meu chamado?', [
+      { calls: [decide('consultar_chamado')] },
+      { calls: [{ tool: 'listar_meus_chamados', args: { mostrar_lista: false } }] },
+      { text: 'Sobre qual deles você quer saber?' },
+    ]);
+    expect(result.attachments).toEqual([expect.objectContaining({ kind: 'ticket_list' })]);
+  });
+
+  it('pergunta na tela o que muda a prioridade, em vez de supor', async () => {
+    const world = createWorld(NOW);
+    const result = await turn(world, 'Câmera preta no Teams, só comigo, e dá para trabalhar', [
+      { calls: [decide('abrir_chamado')] },
+      { calls: [{ tool: 'montar_rascunho', args: { ...vpnDraft, titulo: 'Câmera preta no Teams', descricao: 'A câmera fica preta no Teams.', categoria: 'Hardware', compromisso_no_mesmo_dia: 'nao_informado' } }] },
+      { text: 'Não achei chamado nem artigo sobre a câmera.' },
+    ]);
+    expect(world.drafts.items.size).toBe(0);
+    expect(result.attachments).toEqual([expect.objectContaining({ kind: 'options', question: expect.stringContaining('hoje') })]);
+    expect(result.steps.map((step) => step.label)).not.toContain('montou o rascunho');
+  });
+
+  it('acrescenta informação a chamado aberto e reabre o resolvido há até 7 dias', async () => {
+    const world = createWorld(NOW);
+    const update = (id: string): ScriptedStep[] => [
+      { calls: [decide('complementar_chamado')] },
+      { calls: [{ tool: 'montar_atualizacao', args: { chamado_id: id, texto_da_atualizacao: 'Aconteceu de novo.' } }] },
+      { text: 'Confira a atualização:' },
+    ];
+    await turn(world, 'Aconteceu de novo', update('INC-20298'));
+    await turn(world, 'Aconteceu de novo', update('INC-20150'), 2);
+    const [open, resolved] = [...world.drafts.items.values()];
+    expect(open?.action).toBe('atualizar');
+    // O rascunho anterior é cancelado: só um fica à espera de confirmação.
+    expect(open?.status).toBe('cancelado');
+    expect(resolved?.action).toBe('reabrir');
+    const { ticket } = await executeDraft(world.session('', 3), { ...(resolved as NonNullable<typeof resolved>) });
+    expect(ticket.status).toBe('aberto');
+  });
+
   it('transfere sozinho para o Suporte N2 quando o chamado confirmado é crítico', async () => {
     const world = createWorld(NOW);
     await turn(world, 'O ERP caiu para o financeiro inteiro', [
       { calls: [decide('abrir_chamado')] },
-      { calls: [{ tool: 'montar_rascunho', args: { ...vpnDraft, titulo: 'ERP fora do ar para o Financeiro', descricao: 'Ninguém do financeiro consegue entrar no ERP.', categoria: 'Software', afetados: 'equipe', trabalho_parado: true, compromisso_no_mesmo_dia: false } }] },
+      { calls: [{ tool: 'montar_rascunho', args: { ...vpnDraft, titulo: 'ERP fora do ar para o Financeiro', descricao: 'Ninguém do financeiro consegue entrar no ERP.', categoria: 'Software', afetados: 'equipe', trabalho_parado: 'sim', compromisso_no_mesmo_dia: 'nao' } }] },
       { text: 'Confira:' },
     ]);
     const draft = [...world.drafts.items.values()][0];
@@ -142,6 +182,14 @@ describe('guardas', () => {
     ]);
     expect(result.text).not.toContain('INC-99999');
     expect(result.guards.map((g) => g.code)).toContain('promessa_sem_acao');
+  });
+
+  it('deixa passar o texto que diz que ainda não gravou', async () => {
+    const world = createWorld(NOW);
+    const text = 'O chamado ainda não foi criado. Me diga quem é afetado para eu montar o rascunho.';
+    const result = await turn(world, 'pode criar', [{ calls: [decide('abrir_chamado')] }, { text }]);
+    expect(result.text).toBe(text);
+    expect(result.guards).toEqual([]);
   });
 
   it('faz a transferência quando o modelo diz que chamou um analista sem chamar', async () => {

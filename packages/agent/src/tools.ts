@@ -9,6 +9,7 @@ import {
   findDuplicate,
   formatDue,
   isOpen,
+  missingFact,
   SLA_TEXT,
 } from '@nexo/domain';
 import { DraftNotPendingError, executeDraft } from './drafts.ts';
@@ -18,6 +19,20 @@ import type { TurnSession } from './session.ts';
 import { HANDOFF_REASONS, INTENTS } from './trace.ts';
 import type { Draft, Handoff, Step } from './trace.ts';
 import { toTicketView } from './views.ts';
+
+const UNKNOWN = 'nao_informado';
+const YES_NO_UNKNOWN = z.enum(['sim', 'nao', UNKNOWN]);
+
+function known(value: z.infer<typeof YES_NO_UNKNOWN>): boolean | null {
+  return value === UNKNOWN ? null : value === 'sim';
+}
+
+/** Perguntas do Anexo A, feitas só quando a resposta muda a prioridade. */
+const QUESTIONS = {
+  affected: { question: 'Isso acontece só com você ou com mais gente?', options: ['Só comigo', 'Minha equipe', 'Toda a empresa', 'Não sei'] },
+  blocked: { question: 'Você consegue continuar trabalhando enquanto isso?', options: ['Sim, consigo', 'Não, parou tudo'] },
+  deadlineToday: { question: 'Alguma reunião, entrega ou prazo de hoje depende disso?', options: ['Sim, tem hoje', 'Não, nada hoje'] },
+};
 
 const UNAVAILABLE = {
   erro: 'sistema_de_chamados_indisponivel',
@@ -61,7 +76,8 @@ async function step<T extends object>(
   try {
     const output = await run();
     const blocked = 'bloqueado' in output;
-    record(blocked ? 'bloqueado' : 'ok', output, blocked ? [label] : [label, ...extraLabels]);
+    const stopped = blocked || 'falta_saber' in output;
+    record(blocked ? 'bloqueado' : 'ok', output, stopped ? [label] : [label, ...extraLabels]);
     return output;
   } catch (error) {
     if (error instanceof TicketsUnavailableError) {
@@ -93,6 +109,13 @@ export async function performHandoff(session: TurnSession, handoff: Handoff): Pr
  * funcionário como argumento: `session.tickets` já está preso a quem fez login.
  */
 export function buildTools(session: TurnSession) {
+  /** Uma pergunta por vez: se já há uma na tela, a segunda não entra. */
+  function ask(question: string, options: string[]): boolean {
+    if (session.attachments.some((attachment) => attachment.kind === 'options')) return false;
+    session.attachments.push({ kind: 'options', question, options });
+    return true;
+  }
+
   const registrarDecisao = createTool({
     id: 'registrar_decisao',
     description:
@@ -139,13 +162,17 @@ export function buildTools(session: TurnSession) {
       step(session, 'listar_meus_chamados', 'consultou seus chamados', input, async () => {
         const tickets = (await session.tickets.list()).map((ticket) => toTicketView(ticket, session.now));
         const open = tickets.filter((ticket) => isOpen(ticket.status));
-        if (input.mostrar_lista && open.length > 0) session.attachments.push({ kind: 'ticket_list', tickets: open });
+        // Quem pergunta do chamado sem dizer o número precisa escolher um: isso não depende de o modelo pedir a lista.
+        const choosing = session.decision?.intent === 'consultar_chamado' && !/\b(INC|REQ)-\d+/i.test(session.userText);
+        const show = (input.mostrar_lista || choosing) && open.length > 0;
+        if (show) session.attachments.push({ kind: 'ticket_list', tickets: open });
         return {
           abertos: open.map((t) => ({ id: t.id, titulo: t.title, categoria: t.category, status: t.statusLabel, prazo_vencido: t.overdue, dias_sem_atualizacao: t.daysWithoutUpdate })),
           resolvidos_recentes: tickets
             .filter((t) => t.status === 'resolvido' && t.daysWithoutUpdate <= 7)
             .map((t) => ({ id: t.id, titulo: t.title, categoria: t.category, resolvido_ha_dias: t.daysWithoutUpdate })),
-          lista_exibida: input.mostrar_lista && open.length > 0,
+          lista_exibida: show,
+          ...(show && { orientacao: 'A lista já está na tela para ele escolher. Não repita os chamados no texto.' }),
         };
       }),
   });
@@ -178,97 +205,111 @@ export function buildTools(session: TurnSession) {
       ),
   });
 
-  const draftInput = z.object({
-    acao: z.enum(['criar', 'atualizar']).describe('"atualizar" para acrescentar informação a um chamado que já existe (aberto, ou resolvido há até 7 dias, que será reaberto).'),
-    chamado_id: z.string().optional().describe('Obrigatório em "atualizar".'),
-    texto_da_atualizacao: z.string().optional().describe('Obrigatório em "atualizar": a informação nova, nas palavras do funcionário.'),
-    tipo: z.enum(TICKET_TYPES).describe('INC quando algo parou de funcionar; REQ para pedido de acesso, equipamento ou software.'),
-    titulo: z.string().max(100),
-    descricao: z.string().max(1500).describe('Descrição completa para o analista: o que acontece, desde quando, mensagem de erro, sistema e o que já foi tentado.'),
-    categoria: z.enum(CATEGORIES),
-    afetados: z.enum(AFFECTED).describe('Quem é afetado. Pergunte ao funcionário se ele não disse.'),
-    trabalho_parado: z.boolean().describe('true se o problema impede o trabalho; false se atrapalha mas existe alternativa.'),
-    compromisso_no_mesmo_dia: z.boolean().describe('true se há reunião, entrega ou prazo hoje que depende disso.'),
-  });
+  /** Guarda o rascunho, mostra o card e devolve ao modelo o que ele precisa para explicar. */
+  async function presentDraft(fields: Pick<Draft, 'action' | 'ticketId' | 'type' | 'title' | 'description' | 'category' | 'affected' | 'priority' | 'priorityReason' | 'updateText'>) {
+    const previous = await session.drafts.pendingFor(session.conversationId);
+    if (previous) await session.drafts.cancel(previous.id);
+    const draft: Draft = {
+      id: session.newDraftId(),
+      conversationId: session.conversationId,
+      status: 'pendente',
+      createdTurn: session.turn,
+      dueText: formatDue(dueDate(fields.priority, session.now), session.now),
+      resultTicketId: null,
+      ...fields,
+    };
+    await session.drafts.save(draft);
+    session.attachments.push({ kind: 'draft', draft });
+    session.effects.draftId = draft.id;
+    return draft;
+  }
+
+  const SHOWN = 'O rascunho está na tela com os botões Confirmar, Editar e Cancelar. Peça para conferir, sem citar o número do rascunho nem repetir o conteúdo dele. Se havia um rascunho anterior, já foi cancelado sozinho. Nada foi gravado ainda: não diga que o chamado foi aberto ou atualizado.';
 
   const montarRascunho = createTool({
     id: 'montar_rascunho',
     description:
-      'Monta o rascunho de um chamado novo ou de uma atualização e mostra ao funcionário para confirmar. NÃO grava nada. A prioridade e o prazo são calculados pelo sistema a partir de afetados, trabalho_parado e compromisso_no_mesmo_dia. Verifica duplicidade sozinha.',
-    inputSchema: draftInput,
+      'Monta o rascunho de um chamado NOVO e mostra ao funcionário para confirmar. NÃO grava nada. A prioridade e o prazo são calculados pelo sistema. Verifica duplicidade sozinha. Para acrescentar informação a um chamado que já existe, use montar_atualizacao.',
+    inputSchema: z.object({
+      tipo: z.enum(TICKET_TYPES).describe('INC quando algo parou de funcionar; REQ para pedido de acesso, equipamento ou software.'),
+      titulo: z.string().max(100),
+      descricao: z.string().max(1500).describe('Relato para o analista, só com o que o funcionário contou: o que acontece, desde quando, mensagem de erro, sistema, o que já foi tentado. Não escreva o que ele não disse, nem que algo não foi informado, nem nome e e-mail, que o chamado já traz.'),
+      categoria: z.enum(CATEGORIES),
+      afetados: z.enum([...AFFECTED, UNKNOWN]).describe('Quem é afetado. nao_informado se ele não contou; eu se ele respondeu que não sabe.'),
+      trabalho_parado: YES_NO_UNKNOWN.describe('sim se impede o trabalho; nao se ele contou que consegue seguir de outro jeito ou que não tem pressa; nao_informado se ele não falou disso. Não deduza.'),
+      compromisso_no_mesmo_dia: YES_NO_UNKNOWN.describe('sim se ele citou reunião, entrega ou prazo hoje que depende disso; nao se ele contou que não há ou que não tem pressa; nao_informado se ele não falou disso. Não deduza.'),
+    }),
     execute: async (input) =>
       step(
         session,
         'montar_rascunho',
-        input.acao === 'criar' ? 'verificou duplicidade' : `consultou o ${(input.chamado_id ?? '').toUpperCase()}`,
+        'verificou duplicidade',
         input,
         async () => {
-          const classification = classifyPriority({
-            type: input.tipo,
-            affected: input.afetados,
-            blocked: input.trabalho_parado,
-            deadlineToday: input.compromisso_no_mesmo_dia,
-          });
-          let action: Draft['action'] = input.acao;
-          let ticketId: string | null = null;
-          let base = { type: input.tipo, title: input.titulo, description: input.descricao, category: input.categoria, affected: input.afetados, priority: classification.priority };
-
-          if (input.acao === 'criar') {
-            const duplicate = findDuplicate({ title: input.titulo, description: input.descricao, category: input.categoria }, await session.tickets.list(), session.now);
-            if (duplicate) {
-              return {
-                bloqueado: true,
-                motivo: `Já existe o chamado ${duplicate.ticket.id} ("${duplicate.ticket.title}") sobre o mesmo problema.`,
-                orientacao:
-                  duplicate.suggestion === 'atualizar'
-                    ? `Não abra outro. Diga isso ao funcionário e monte o rascunho com acao="atualizar" e chamado_id="${duplicate.ticket.id}". Se ele disser que é outro problema, peça o que diferencia e descreva isso no título.`
-                    : `Ele foi resolvido há menos de 7 dias. Ofereça reabrir: monte o rascunho com acao="atualizar" e chamado_id="${duplicate.ticket.id}".`,
-              };
-            }
-          } else {
-            if (!input.chamado_id || !input.texto_da_atualizacao) {
-              return { bloqueado: true, motivo: 'Para atualizar, informe chamado_id e texto_da_atualizacao.' };
-            }
-            const ticket = await session.tickets.get(input.chamado_id.toUpperCase());
-            if (!ticket) return { bloqueado: true, motivo: 'Chamado não encontrado entre os chamados deste funcionário.' };
-            if (ticket.status === 'cancelado') return { bloqueado: true, motivo: 'Chamado cancelado não pode ser atualizado. Ofereça abrir um novo.' };
-            action = isOpen(ticket.status) ? 'atualizar' : 'reabrir';
-            ticketId = ticket.id;
-            // Atualização não reclassifica: o card mostra os dados do chamado que já existe.
-            base = { type: ticket.type, title: ticket.title, description: ticket.description, category: ticket.category, affected: ticket.affected, priority: ticket.priority };
+          const duplicate = findDuplicate({ title: input.titulo, description: input.descricao, category: input.categoria }, await session.tickets.list(), session.now);
+          if (duplicate) {
+            const { ticket, suggestion } = duplicate;
+            return {
+              bloqueado: true,
+              motivo: `Já existe o chamado ${ticket.id} ("${ticket.title}") sobre o mesmo problema${suggestion === 'reabrir' ? ', resolvido há menos de 7 dias' : ''}.`,
+              orientacao: `Não abra outro. Diga isso ao funcionário e use montar_atualizacao com chamado_id="${ticket.id}" para ${suggestion === 'reabrir' ? 'reabrir com' : 'acrescentar'} o relato de agora. Se ele disser que é outro problema, peça o que diferencia e descreva isso no título.`,
+            };
           }
-
-          const previous = await session.drafts.pendingFor(session.conversationId);
-          if (previous) await session.drafts.cancel(previous.id);
-
-          const draft: Draft = {
-            id: session.newDraftId(),
-            conversationId: session.conversationId,
-            action,
-            status: 'pendente',
-            createdTurn: session.turn,
-            ticketId,
-            ...base,
-            priorityReason: action === 'criar' ? classification.reason : 'Prioridade do chamado existente.',
-            dueText: formatDue(dueDate(base.priority, session.now), session.now),
-            updateText: input.texto_da_atualizacao ?? null,
-            resultTicketId: null,
-          };
-          await session.drafts.save(draft);
-          session.attachments.push({ kind: 'draft', draft });
-          session.effects.draftId = draft.id;
+          const affected = input.afetados === UNKNOWN ? null : input.afetados;
+          const facts = { type: input.tipo, affected, blocked: known(input.trabalho_parado), deadlineToday: known(input.compromisso_no_mesmo_dia) };
+          const missing = missingFact(facts);
+          if (missing || affected === null) {
+            const { question, options } = QUESTIONS[missing ?? 'affected'];
+            ask(question, options);
+            return {
+              falta_saber: question,
+              orientacao: 'A pergunta já está na tela com os botões, porque a resposta muda a prioridade. O rascunho ainda não foi montado. Escreva uma frase com o que você encontrou, sem repetir a pergunta.',
+            };
+          }
+          // O que ainda é desconhecido aqui não muda o resultado, então o valor assumido é indiferente.
+          const { priority, reason } = classifyPriority({ ...facts, affected, blocked: facts.blocked ?? false, deadlineToday: facts.deadlineToday ?? false });
+          const draft = await presentDraft({
+            action: 'criar', ticketId: null, updateText: null, type: input.tipo, title: input.titulo, description: input.descricao,
+            category: input.categoria, affected, priority, priorityReason: reason,
+          });
           return {
             rascunho_id: draft.id,
-            acao: draft.action,
-            prioridade: draft.priority,
-            motivo_da_prioridade: draft.priorityReason,
-            prazo_de_resposta: `${SLA_TEXT[draft.priority]} (até ${draft.dueText})`,
-            orientacao:
-              'O rascunho está na tela com os botões Confirmar, Editar e Cancelar. Explique em uma frase a prioridade e o prazo e peça para conferir. Nada foi gravado ainda: não diga que o chamado foi aberto.' +
-              (draft.priority === 'Crítica' ? ' Por ser crítico, um analista assume a conversa assim que o funcionário confirmar.' : ''),
+            prioridade: priority,
+            motivo_da_prioridade: reason,
+            prazo_de_resposta: `${SLA_TEXT[priority]} (até ${draft.dueText})`,
+            orientacao: `${SHOWN} Explique em uma frase a prioridade e o prazo.${priority === 'Crítica' ? ' Por ser crítico, um analista assume a conversa assim que o funcionário confirmar.' : ''}`,
           };
         },
-        input.acao === 'criar' ? ['classificou a prioridade', 'consultou o SLA', 'montou o rascunho'] : ['montou o rascunho'],
+        ['classificou a prioridade', 'consultou o SLA', 'montou o rascunho'],
+      ),
+  });
+
+  const montarAtualizacao = createTool({
+    id: 'montar_atualizacao',
+    description:
+      'Monta o rascunho para acrescentar informação a um chamado do funcionário e mostra para confirmar. NÃO grava nada. Serve para chamado aberto e para chamado resolvido há até 7 dias, que é reaberto. A prioridade do chamado não muda, então não pergunte sobre impacto nem urgência.',
+    inputSchema: z.object({
+      chamado_id: z.string().regex(/^(INC|REQ)-\d+$/i),
+      texto_da_atualizacao: z.string().max(1500).describe('A informação nova, fiel ao que o funcionário escreveu.'),
+    }),
+    execute: async (input) =>
+      step(
+        session,
+        'montar_atualizacao',
+        `consultou o ${input.chamado_id.toUpperCase()}`,
+        input,
+        async () => {
+          const ticket = await session.tickets.get(input.chamado_id.toUpperCase());
+          if (!ticket) return { bloqueado: true, motivo: 'Chamado não encontrado entre os chamados deste funcionário.' };
+          if (ticket.status === 'cancelado') return { bloqueado: true, motivo: 'Chamado cancelado não pode ser atualizado. Ofereça abrir um novo.' };
+          const action = isOpen(ticket.status) ? 'atualizar' : 'reabrir';
+          const draft = await presentDraft({
+            action, ticketId: ticket.id, updateText: input.texto_da_atualizacao, type: ticket.type, title: ticket.title, description: ticket.description,
+            category: ticket.category, affected: ticket.affected, priority: ticket.priority, priorityReason: 'Prioridade do chamado existente.',
+          });
+          return { rascunho_id: draft.id, acao: action, orientacao: SHOWN };
+        },
+        ['montou o rascunho'],
       ),
   });
 
@@ -295,13 +336,13 @@ export function buildTools(session: TurnSession) {
 
   const perguntarComOpcoes = createTool({
     id: 'perguntar_com_opcoes',
-    description: 'Mostra uma pergunta com respostas rápidas em botões. Use quando faltar uma informação com poucas respostas possíveis (quem é afetado, sistema operacional, sim ou não). Uma pergunta por vez.',
+    description: 'Mostra uma pergunta com respostas rápidas em botões. Use quando faltar uma informação com poucas respostas possíveis (sistema operacional, qual chamado, sim ou não). Quem é afetado, trabalho parado e compromisso hoje quem pergunta é montar_rascunho. Uma pergunta por vez.',
     inputSchema: z.object({
       pergunta: z.string().max(120),
       opcoes: z.array(z.string().max(40)).min(2).max(4),
     }),
     execute: async (input) => {
-      session.attachments.push({ kind: 'options', question: input.pergunta, options: input.opcoes });
+      if (!ask(input.pergunta, input.opcoes)) return { exibido: false, orientacao: 'Já há uma pergunta na tela. Faça uma por vez.' };
       return { exibido: true, orientacao: 'A pergunta já aparece em destaque com os botões. Não repita a pergunta nem as opções no texto.' };
     },
   });
@@ -335,6 +376,7 @@ export function buildTools(session: TurnSession) {
     listar_meus_chamados: listarMeusChamados,
     consultar_chamado: consultarChamado,
     montar_rascunho: montarRascunho,
+    montar_atualizacao: montarAtualizacao,
     confirmar_rascunho: confirmarRascunho,
     perguntar_com_opcoes: perguntarComOpcoes,
     transferir_para_analista: transferirParaAnalista,

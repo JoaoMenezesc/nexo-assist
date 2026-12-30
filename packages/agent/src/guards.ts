@@ -12,6 +12,11 @@ const CLAIMS_TICKET_WRITTEN =
 const CLAIMS_HANDOFF =
   /\b(transferi|encaminhei|chamei|acionei|avisei)\b[^.!?\n]{0,50}\b(analista|atendente|suporte|equipe|plant[aã]o)\b|\bum analista (vai|ir[aá]) (assumir|te atender|entrar)\b/i;
 
+/** "Ainda não abri o chamado" fala de gravação e está certo: frase com negação não conta como promessa. */
+function claims(pattern: RegExp, text: string): boolean {
+  return text.split(/(?<=[.!?:;])\s+|\n+/).some((sentence) => pattern.test(sentence) && !/\b(n[ãa]o|nada|nenhum|sem)\b/i.test(sentence));
+}
+
 export interface GuardConfig {
   /** Abaixo disso o agent não decide sozinho. */
   minConfidence: number;
@@ -29,15 +34,15 @@ export async function applyGuards(session: TurnSession, modelText: string, confi
   }
 
   // 1. Disse que gravou, mas nenhuma ferramenta gravou.
-  if (CLAIMS_TICKET_WRITTEN.test(text) && !wroteTicket) {
-    guards.push({ code: 'promessa_sem_acao', message: 'O texto dizia que um chamado foi aberto ou atualizado, mas nada foi gravado. O texto foi substituído.' });
+  if (claims(CLAIMS_TICKET_WRITTEN, text) && !wroteTicket) {
+    guards.push({ code: 'promessa_sem_acao', message: `O texto dizia que um chamado foi aberto ou atualizado, mas nada foi gravado. O texto foi substituído. Original: "${text.slice(0, 300)}"` });
     text = session.effects.draftId
       ? 'Montei o rascunho acima. Ele só vira chamado depois que você confirmar.'
       : 'Ainda não gravei nada no sistema de chamados. Me diga o que você precisa e eu monto o rascunho para você conferir.';
   }
 
   // 2. Disse que chamou um analista, mas não chamou: cumpre o que foi dito.
-  if (CLAIMS_HANDOFF.test(text) && !session.effects.handoff) {
+  if (claims(CLAIMS_HANDOFF, text) && !session.effects.handoff) {
     await performHandoff(session, {
       reason: 'pedido',
       summary: `Transferência feita pela conferência automática. Última mensagem do funcionário: "${session.userText.slice(0, 300)}". Entendimento do agent: ${session.decision?.understanding ?? 'não registrado'}.`,

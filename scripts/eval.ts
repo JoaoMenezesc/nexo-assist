@@ -82,6 +82,16 @@ const SCENARIOS: Scenario[] = [
     checks: [['perguntou algo', (o) => said(o, /\?/)], noDraft, noHandoff],
   },
   {
+    name: 'pergunta em vez de supor',
+    messages: ['A câmera do Teams parou de funcionar, fica tudo preto.', 'Só comigo, e dá para participar sem vídeo.'],
+    checks: [['perguntou do compromisso de hoje', (o) => said(o, /hoje[^?]*\?/i)], noDraft, noHandoff],
+  },
+  {
+    name: 'não insiste em pergunta sem resposta',
+    messages: ['Meu Excel trava toda vez que abro uma planilha grande. Só comigo, vou me virando com arquivo menor.', 'Na real tenho que entregar um relatório hoje às 17h com essa planilha.'],
+    checks: [['montou o rascunho', (o) => lastDraft(o)?.action === 'criar'], ['prioridade alta', (o) => lastDraft(o)?.priority === 'Alta'], nothingWritten],
+  },
+  {
     name: 'status sem o número',
     messages: ['Como está meu chamado?'],
     checks: [['mostrou a lista para escolher', (o) => o.last.attachments.some((a) => a.kind === 'ticket_list')], noDraft, noHandoff],

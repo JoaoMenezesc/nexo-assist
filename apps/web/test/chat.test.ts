@@ -29,7 +29,7 @@ function setup(steps: ScriptedStep[], messageLimit = 30) {
 
 const draftCall = {
   tool: 'montar_rascunho',
-  args: { acao: 'criar', tipo: 'REQ', titulo: 'Teclado novo', descricao: 'Teclado com teclas falhando.', categoria: 'Hardware', afetados: 'eu', trabalho_parado: false, compromisso_no_mesmo_dia: false },
+  args: { tipo: 'REQ', titulo: 'Teclado novo', descricao: 'Teclado com teclas falhando.', categoria: 'Hardware', afetados: 'eu', trabalho_parado: 'nao', compromisso_no_mesmo_dia: 'nao' },
 };
 
 describe('conversa do funcionário', () => {

@@ -35,8 +35,8 @@ function AgentHeader({ children }: { children: ReactNode }) {
   );
 }
 
-function AgentMessage({ message, interactive, busyDraft, onSend, onDraft }: {
-  message: Message; interactive: boolean; busyDraft: string | null; onSend: (text: string) => void; onDraft: (id: string, action: 'confirm' | 'cancel') => void;
+function AgentMessage({ message, interactive, sending, busyDraft, onSend, onDraft }: {
+  message: Message; interactive: boolean; sending: boolean; busyDraft: string | null; onSend: (text: string) => void; onDraft: (id: string, action: 'confirm' | 'cancel') => void;
 }) {
   const [open, setOpen] = useState(false);
   const trace = message.trace;
@@ -61,7 +61,7 @@ function AgentMessage({ message, interactive, busyDraft, onSend, onDraft }: {
           }
           if (attachment.kind === 'draft') {
             return (
-              <DraftCard key={index} draft={attachment.draft} busy={busyDraft === attachment.draft.id} canAct={busyDraft === null}
+              <DraftCard key={index} draft={attachment.draft} busy={busyDraft === attachment.draft.id} canAct={busyDraft === null && !sending}
                 onConfirm={() => onDraft(attachment.draft.id, 'confirm')}
                 onCancel={() => onDraft(attachment.draft.id, 'cancel')}
                 onEdit={() => onSend('Quero corrigir o rascunho antes de criar.')} />
@@ -144,8 +144,9 @@ export function Chat({ user }: { user: SessionUser }) {
     setError(null);
     setInput('');
     setPending(conversation.status === 'agent' ? { activity: 'lendo sua mensagem', steps: [], decision: null, text: '' } : null);
+    const id = conversation.id;
     try {
-      const response = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: conversation.id, text }) });
+      const response = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ conversationId: id, text }) });
       if (response.status === 401) { window.location.href = '/login'; return; }
       if (!response.ok || !response.body) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -183,6 +184,8 @@ export function Chat({ user }: { user: SessionUser }) {
       setError(caught instanceof Error ? caught.message : 'Não consegui enviar. Tente de novo.');
       setInput(text);
     } finally {
+      // Um rascunho novo cancela o anterior, e a confirmação por escrito muda o card: busca o estado atual.
+      await api<ConversationPayload>(`/api/conversation?id=${id}`).then(setData).catch(() => undefined);
       setPending(null);
       setSending(false);
       field.current?.focus();
@@ -283,7 +286,7 @@ export function Chat({ user }: { user: SessionUser }) {
                 );
               }
               return (
-                <AgentMessage key={message.id} message={message} busyDraft={busyDraft} onSend={(text) => void send(text)} onDraft={(id, action) => void draftAction(id, action)}
+                <AgentMessage key={message.id} message={message} sending={sending} busyDraft={busyDraft} onSend={(text) => void send(text)} onDraft={(id, action) => void draftAction(id, action)}
                   interactive={message.id === lastAgentId && lastIsAgent === true && !sending && conversation?.status === 'agent' && !limitReached} />
               );
             })}

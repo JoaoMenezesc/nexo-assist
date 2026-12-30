@@ -29,6 +29,7 @@ const TOOL_ACTIVITY: Record<string, string> = {
   listar_meus_chamados: 'consultando seus chamados',
   consultar_chamado: 'consultando o chamado',
   montar_rascunho: 'montando o rascunho',
+  montar_atualizacao: 'montando a atualização',
   confirmar_rascunho: 'gravando no sistema de chamados',
   perguntar_com_opcoes: 'preparando a pergunta',
   transferir_para_analista: 'chamando um analista',
