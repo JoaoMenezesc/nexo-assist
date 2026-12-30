@@ -5,6 +5,7 @@ import {
   DraftNotPendingError,
   HANDOFF_LABEL,
   TicketsUnavailableError,
+  confirmClickNote,
   describeForModel,
   executeDraft,
   runTurn,
@@ -65,8 +66,10 @@ function historyFor(messages: Message[], size: number): HistoryMessage[] {
   const history: HistoryMessage[] = [];
   for (const message of messages.slice(-size)) {
     if (message.role === 'user') history.push({ role: 'user', content: message.text });
-    else if (message.role === 'agent') history.push({ role: 'assistant', content: describeForModel(message.text, message.attachments, null) });
-    else if (message.role === 'analyst') history.push({ role: 'assistant', content: `[O analista ${message.author} respondeu ao funcionário: ${message.text}]` });
+    else if (message.role === 'agent') {
+      if (message.trace?.confirmedDraftId) history.push({ role: 'user', content: confirmClickNote(message.trace.confirmedDraftId) });
+      history.push({ role: 'assistant', content: describeForModel(message.text, message.attachments, null, message.trace?.steps) });
+    } else if (message.role === 'analyst') history.push({ role: 'assistant', content: `[O analista ${message.author} respondeu ao funcionário: ${message.text}]` });
     else history.push({ role: 'assistant', content: `[${message.text}]` });
   }
   // A API exige que a conversa comece por uma mensagem do usuário.
@@ -193,6 +196,7 @@ export async function confirmDraft(deps: ChatDeps, user: SessionUser, draftId: s
       guards: [],
       usage: null,
       model: 'sem modelo (ação do botão)',
+      confirmedDraftId: draft.id,
       durationMs: Date.now() - started,
     };
     return store.addMessage({

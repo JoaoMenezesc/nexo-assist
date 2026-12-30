@@ -28,7 +28,10 @@ export interface Conversation {
 }
 
 /** Registro das decisões guardado com cada resposta do agent. */
-export type Trace = Omit<TurnResult, 'text' | 'attachments' | 'handoff'>;
+export type Trace = Omit<TurnResult, 'text' | 'attachments' | 'handoff'> & {
+  /** Preenchido quando a resposta veio do botão Confirmar, e não do modelo. */
+  confirmedDraftId?: string;
+};
 
 export interface Message {
   id: string;

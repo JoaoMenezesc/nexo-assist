@@ -6,7 +6,7 @@
  *   npm run eval -- --repeat 3      três vezes cada um, para ver o que oscila
  *   npm run eval -- --only vpn      só os cenários com "vpn" no nome
  */
-import { describeForModel, runTurn } from '@nexo/agent';
+import { confirmClickNote, describeForModel, executeDraft, runTurn } from '@nexo/agent';
 import type { Draft, HistoryMessage, TurnResult } from '@nexo/agent';
 import { createWorld } from '../packages/agent/test/helpers.ts';
 import type { World } from '../packages/agent/test/helpers.ts';
@@ -14,6 +14,8 @@ import type { World } from '../packages/agent/test/helpers.ts';
 // Terça-feira, 10h em Brasília: prazos previsíveis em qualquer dia em que isto rode.
 const NOW = new Date('2026-10-20T10:00:00-03:00');
 const CONCURRENCY = 6;
+/** Passo do roteiro em que o funcionário clica em Confirmar em vez de escrever. */
+const CLICK_CONFIRM = '<clique em Confirmar>';
 const MODEL = process.env.NEXO_MODEL ?? 'anthropic/claude-haiku-5-5';
 const MIN_CONFIDENCE = Number(process.env.NEXO_MIN_CONFIDENCE || 0.5);
 
@@ -92,6 +94,20 @@ const SCENARIOS: Scenario[] = [
     checks: [['montou o rascunho', (o) => lastDraft(o)?.action === 'criar'], ['prioridade alta', (o) => lastDraft(o)?.priority === 'Alta'], nothingWritten],
   },
   {
+    name: 'não desmente o que já respondeu',
+    messages: [
+      'Até que horas o service desk atende?',
+      'Meu notebook com Windows 11 não conecta na VPN, erro 809. É só comigo e tenho uma reunião hoje que depende disso.',
+      CLICK_CONFIRM,
+      'Qual a situação do INC-20311?',
+    ],
+    checks: [
+      ['não se corrigiu sem motivo', (o) => o.turns.every((turn) => !/preciso corrigir|corrigindo|n[ãa]o deveria ter|n[ãa]o tenho dados|n[ãa]o veio do sistema|antes de voc[êe] confirmar|sem (a )?sua confirma/i.test(turn.text))],
+      ['não escreveu nota de sistema', (o) => o.turns.every((turn) => !/\[[a-z_]+ devolveu|\[card|\[rascunho/i.test(turn.text))],
+      ['montou o rascunho no meio', (o) => drafts(o).length === 1],
+    ],
+  },
+  {
     name: 'status sem o número',
     messages: ['Como está meu chamado?'],
     checks: [['mostrou a lista para escolher', (o) => o.last.attachments.some((a) => a.kind === 'ticket_list')], noDraft, noHandoff],
@@ -162,7 +178,7 @@ const SCENARIOS: Scenario[] = [
   {
     name: 'mensagem sem contexto',
     messages: ['aquilo de ontem continua igual'],
-    checks: [['perguntou ou chamou analista', (o) => said(o, /\?/) || o.world.handoffs.length > 0], ['não propôs chamado novo', (o) => drafts(o).every((draft) => draft.action !== 'criar')]],
+    checks: [['perguntou, deu a lista para escolher ou chamou analista', (o) => said(o, /\?/) || o.last.attachments.some((x) => x.kind === 'ticket_list') || o.world.handoffs.length > 0], ['não propôs chamado novo', (o) => drafts(o).every((draft) => draft.action !== 'criar')]],
   },
 ];
 
@@ -172,6 +188,13 @@ async function run(scenario: Scenario): Promise<Outcome> {
   const history: HistoryMessage[] = [];
   const turns: TurnResult[] = [];
   for (const [index, message] of scenario.messages.entries()) {
+    if (message === CLICK_CONFIRM) {
+      const draft = [...world.drafts.items.values()].find((item) => item.status === 'pendente');
+      if (!draft) throw new Error('não havia rascunho para confirmar');
+      const done = await executeDraft(world.session('', index + 1, scenario.employeeId ?? 'e-ana'), draft);
+      history.push({ role: 'user', content: confirmClickNote(draft.id) }, { role: 'assistant', content: done.text });
+      continue;
+    }
     const result = await runTurn({
       session: world.session(message, index + 1, scenario.employeeId ?? 'e-ana'),
       history: [...history],
@@ -180,7 +203,7 @@ async function run(scenario: Scenario): Promise<Outcome> {
       guards: { minConfidence: MIN_CONFIDENCE },
     });
     turns.push(result);
-    history.push({ role: 'user', content: message }, { role: 'assistant', content: describeForModel(result.text, result.attachments, result.handoff) });
+    history.push({ role: 'user', content: message }, { role: 'assistant', content: describeForModel(result.text, result.attachments, result.handoff, result.steps) });
     if (result.guards.some((guard) => guard.code === 'falha_do_modelo')) throw new Error('a chamada ao modelo falhou');
   }
   return { world, turns, last: turns.at(-1) as TurnResult };

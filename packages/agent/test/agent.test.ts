@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { executeDraft, runTurn, searchArticles } from '../src/index.ts';
+import { describeForModel, executeDraft, runTurn, searchArticles } from '../src/index.ts';
 import type { TurnResult } from '../src/index.ts';
 import { createWorld, decide, scriptedModel } from './helpers.ts';
 import type { ScriptedStep, World } from './helpers.ts';
@@ -89,6 +89,18 @@ describe('abertura de chamado', () => {
     expect(result.steps[0]?.status).toBe('bloqueado');
     expect(result.steps[0]?.output).toContain('INC-20311');
     expect(world.drafts.items.size).toBe(0);
+  });
+
+  it('leva para o histórico o que as ferramentas devolveram', async () => {
+    const world = createWorld(NOW);
+    const result = await turn(world, 'Qual a situação do INC-20311?', [
+      { calls: [decide('consultar_chamado')] },
+      { calls: [{ tool: 'consultar_chamado', args: { id: 'INC-20311' } }] },
+      { text: 'Está atrasado.' },
+    ]);
+    const note = describeForModel(result.text, result.attachments, null, result.steps);
+    expect(note).toContain('Está atrasado.');
+    expect(note).toContain('[consultar_chamado devolveu: {"id":"INC-20311"');
   });
 
   it('mostra a lista a quem pergunta do chamado sem o número, mesmo que o modelo não peça', async () => {

@@ -193,11 +193,13 @@ export function buildTools(session: TurnSession) {
             return { bloqueado: true, motivo: 'Não existe chamado com esse número entre os chamados deste funcionário. Não confirme nem negue que o número existe para outra pessoa.' };
           }
           const view = toTicketView(ticket, session.now);
+          // Com o chamado certo na tela, a lista para escolher sobra.
+          session.attachments = session.attachments.filter((attachment) => attachment.kind !== 'ticket_list');
           session.attachments.push({ kind: 'ticket', ticket: view });
           return {
             id: view.id, titulo: view.title, descricao: view.description, categoria: view.category, prioridade: view.priority,
             status: view.statusLabel, equipe: view.assigneeTeam, prazo_da_prioridade: view.slaText,
-            dias_sem_atualizacao: view.daysWithoutUpdate, prazo_vencido: view.overdue,
+            ultima_atualizacao: view.daysWithoutUpdate === 0 ? 'hoje' : `há ${view.daysWithoutUpdate} dia(s)`, prazo_vencido: view.overdue,
             orientacao: view.overdue ? 'Prazo vencido: explique o atraso e ofereça chamar um analista.' : 'Dentro do prazo.',
           };
         },
