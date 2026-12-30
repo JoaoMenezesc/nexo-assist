@@ -48,6 +48,8 @@ const busy = new Set<string>();
 function handoffPort(store: Store): HandoffPort {
   return {
     async transfer(conversationId: string, handoff: Handoff) {
+      // Um analista pode ter assumido enquanto o agent pensava: não tira a conversa dele.
+      if (store.getConversation(conversationId)?.status !== 'agent') return;
       store.setStatus(conversationId, 'waiting', null, handoff);
       store.addMessage({ conversationId, role: 'system', author: 'sistema', text: `Transferida para ${handoff.team} · ${HANDOFF_LABEL[handoff.reason]}` });
     },
@@ -145,6 +147,13 @@ export async function sendEmployeeMessage(
       guards: { minConfidence: config.minConfidence },
       onEvent,
     });
+
+    // Se um analista assumiu durante o turno, a resposta do agent é descartada: quem fala agora é ele.
+    const after = store.getConversation(conversationId) as Conversation;
+    if (after.status === 'analyst' || after.status === 'closed') {
+      if (session.effects.draftId) await store.cancel(session.effects.draftId);
+      return { userMessage, agentMessage: null, conversation: after };
+    }
 
     const agentMessage = store.addMessage({ conversationId, role: 'agent', author: AGENT_NAME, text: result.text, attachments: result.attachments, trace: traceOf(result) });
     return { userMessage, agentMessage, conversation: store.getConversation(conversationId) as Conversation };

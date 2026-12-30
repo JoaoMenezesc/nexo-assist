@@ -67,19 +67,32 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
     },
   ];
 
+  // Só o texto do último passo é a resposta. Se o modelo escrever antes de usar uma ferramenta
+  // ("vou consultar..."), esse trecho é trocado quando a resposta de verdade começa.
   let modelText = '';
+  let toolSinceText = false;
   let usage: Usage | null = null;
   let failed = false;
   let seenSteps = 0;
   let decisionSent = false;
 
   try {
-    const stream = await agent.stream(messages, { maxSteps: options.maxSteps ?? 8 });
+    const stream = await agent.stream(messages, {
+      maxSteps: options.maxSteps ?? 8,
+      // Teto por passo: as respostas são curtas, e isto limita o custo se o modelo se alongar.
+      modelSettings: { maxOutputTokens: 4000 },
+    });
     for await (const chunk of stream.fullStream) {
       if (chunk.type === 'text-delta') {
+        if (toolSinceText && modelText !== '') {
+          modelText = '';
+          emit({ type: 'text-reset' });
+        }
+        toolSinceText = false;
         modelText += chunk.payload.text;
         emit({ type: 'delta', text: chunk.payload.text });
       } else if (chunk.type === 'tool-call') {
+        toolSinceText = true;
         emit({ type: 'activity', label: TOOL_ACTIVITY[chunk.payload.toolName] ?? 'trabalhando' });
       } else if (chunk.type === 'tool-result') {
         if (session.decision && !decisionSent) {

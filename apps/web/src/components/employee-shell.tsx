@@ -51,6 +51,7 @@ export function EmployeeShell({ user, active, title, badge, children }: { user: 
           </p>
           <div className="flex items-center gap-3">
             {badge}
+            <Link href={active === '/perfil' ? '/atendimento' : '/perfil'} className="text-sm text-muted md:hidden">{active === '/perfil' ? 'Atendimento' : 'Perfil'}</Link>
             <button onClick={logout} className="text-sm text-muted md:hidden">Sair</button>
           </div>
         </header>

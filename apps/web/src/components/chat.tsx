@@ -92,9 +92,10 @@ export function Chat({ user }: { user: SessionUser }) {
   const [busyDraft, setBusyDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState('');
-  const [ended, setEnded] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  /** Muda a cada envio ou confirmação, para descartar uma consulta que já estava a caminho. */
+  const revision = useRef(0);
 
   const load = useCallback(async () => {
     try {
@@ -109,22 +110,24 @@ export function Chat({ user }: { user: SessionUser }) {
 
   const conversation = data?.conversation ?? null;
   const withHuman = conversation?.status === 'waiting' || conversation?.status === 'analyst';
+  const ended = conversation?.status === 'closed';
+  const conversationId = conversation?.id;
 
-  // Com analista não há stream: a tela busca as mensagens novas de tempos em tempos.
+  // Com analista não há stream: a tela busca as mensagens novas. Com o agent, consulta mais
+  // devagar, só para perceber quando um analista assume por conta própria.
   useEffect(() => {
-    if (!withHuman || !conversation || ended) return;
+    if (!conversationId || ended || sending) return;
     const timer = setInterval(async () => {
+      const before = revision.current;
       try {
-        const fresh = await api<ConversationPayload>('/api/conversation');
-        // Se o analista encerrou, o servidor já devolve uma conversa nova: mantém a antiga na tela até a pessoa decidir.
-        if (fresh.conversation.id !== conversation.id) setEnded(true);
-        else if (!sending) setData(fresh);
+        const fresh = await api<ConversationPayload>(`/api/conversation?id=${conversationId}`);
+        if (revision.current === before) setData(fresh);
       } catch {
         // tenta de novo no próximo ciclo
       }
-    }, 3000);
+    }, withHuman ? 3000 : 10000);
     return () => clearInterval(timer);
-  }, [withHuman, conversation, ended, sending]);
+  }, [conversationId, withHuman, ended, sending]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -136,6 +139,7 @@ export function Chat({ user }: { user: SessionUser }) {
   async function send(raw: string) {
     const text = raw.trim();
     if (!text || sending || !conversation) return;
+    revision.current += 1;
     setSending(true);
     setError(null);
     setInput('');
@@ -164,6 +168,7 @@ export function Chat({ user }: { user: SessionUser }) {
           } else if (event.type === 'activity') setPending((p) => p && { ...p, activity: event.label });
           else if (event.type === 'step') setPending((p) => p && { ...p, steps: [...p.steps, event.step], activity: null });
           else if (event.type === 'decision') setPending((p) => p && { ...p, decision: event.decision });
+          else if (event.type === 'text-reset') setPending((p) => p && { ...p, text: '' });
           else if (event.type === 'delta') setPending((p) => p && { ...p, text: p.text + event.text, activity: null });
           else if (event.type === 'done') {
             if (event.agentMessage) appendMessage(event.agentMessage, event.conversation);
@@ -185,6 +190,7 @@ export function Chat({ user }: { user: SessionUser }) {
   }
 
   async function draftAction(id: string, action: 'confirm' | 'cancel') {
+    revision.current += 1;
     setBusyDraft(id);
     setError(null);
     try {
@@ -200,12 +206,10 @@ export function Chat({ user }: { user: SessionUser }) {
   async function newConversation() {
     setError(null);
     try {
+      revision.current += 1;
       setData(await api<ConversationPayload>('/api/conversation', { method: 'POST' }));
-      setEnded(false);
     } catch (caught) {
-      // Encerrada pelo analista: a conversa nova já existe, basta carregar.
-      if (ended) { setEnded(false); await load(); }
-      else setError(caught instanceof Error ? caught.message : 'Não foi possível começar outra conversa.');
+      setError(caught instanceof Error ? caught.message : 'Não foi possível começar outra conversa.');
     }
   }
 
@@ -222,7 +226,9 @@ export function Chat({ user }: { user: SessionUser }) {
   const lastAgentId = data?.messages.filter((m) => m.role === 'agent').at(-1)?.id;
   const lastIsAgent = data?.messages.at(-1)?.role === 'agent';
 
-  const badge = withHuman ? (
+  const badge = ended ? (
+    <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">Conversa encerrada</span>
+  ) : withHuman ? (
     <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
       <Headset className="h-3.5 w-3.5" />
       {conversation?.status === 'analyst' ? `Com ${firstName(conversation.analystName ?? 'analista')}` : 'Aguardando atendente'}
@@ -295,7 +301,7 @@ export function Chat({ user }: { user: SessionUser }) {
               </div>
             )}
 
-            {conversation?.status === 'waiting' && !ended && (
+            {conversation?.status === 'waiting' && (
               <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
                 Um analista do {conversation.handoff?.team ?? 'suporte'} vai assumir esta conversa e já recebeu o resumo. Enquanto isso o assistente fica em silêncio; o que você escrever aqui chega para o analista.
               </p>

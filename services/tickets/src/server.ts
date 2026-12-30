@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
-import { CATEGORIES, PRIORITIES, AFFECTED, TICKET_STATUSES, TICKET_TYPES } from '@nexo/domain';
-import type { NewTicketInput, TicketStatus } from '@nexo/domain';
+import { CATEGORIES, PRIORITIES, AFFECTED, TICKET_TYPES } from '@nexo/domain';
+import type { NewTicketInput } from '@nexo/domain';
 import { Instability } from './instability.ts';
 import { DomainError, TicketRepository } from './repository.ts';
 import type { Actor } from './repository.ts';
@@ -138,11 +138,6 @@ export function createTicketServer(options: ServerOptions): Server {
           if (method === 'POST' && action === '/transfer') {
             const body = await readJson(req);
             return send(res, 200, repository.transfer(actor, id, text(body, 'team', 40), text(body, 'summary', 2000)));
-          }
-          if (method === 'POST' && action === '/status') {
-            const body = await readJson(req);
-            const status = oneOf<TicketStatus>(body, 'status', TICKET_STATUSES);
-            return send(res, 200, repository.setStatus(actor, id, status, text(body, 'note', 500)));
           }
         }
 

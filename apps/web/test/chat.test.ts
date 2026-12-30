@@ -125,6 +125,17 @@ describe('transferência para analista', () => {
     expect(store.listMessages(conversation.id).filter((m) => m.role === 'agent')).toHaveLength(2);
   });
 
+  it('descarta a resposta do agent se um analista assume enquanto ele responde', async () => {
+    const { store, deps } = setup([{ calls: [decide('abrir_chamado')] }, { calls: [draftCall] }, { text: 'Confira:' }]);
+    const conversation = getOrCreateConversation(store, ana);
+    const result = await sendEmployeeMessage(deps, ana, conversation.id, 'Preciso de um teclado', (event) => {
+      if (event.type === 'decision') takeConversation(store, rafael, conversation.id);
+    });
+    expect(result.agentMessage).toBeNull();
+    expect(result.conversation.status).toBe('analyst');
+    expect(await store.pendingFor(conversation.id)).toBeNull();
+  });
+
   it('só deixa responder e encerrar quem assumiu, e só analista assume', async () => {
     const { store, deps } = setup(handoffSteps);
     const conversation = getOrCreateConversation(store, ana);

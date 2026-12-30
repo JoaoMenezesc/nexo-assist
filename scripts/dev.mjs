@@ -9,9 +9,14 @@ const envFile = resolve(root, '.env');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 else console.warn('[dev] sem .env: copie o .env.example e preencha a chave do modelo para o assistente responder.');
 
+if (process.argv.includes('--start') && (process.env.SESSION_SECRET ?? '').length < 16) {
+  console.error('[start] defina SESSION_SECRET no .env, com 16 caracteres ou mais. Exemplo: openssl rand -hex 32');
+  process.exit(1);
+}
+
 const script = process.argv.includes('--start') ? 'start' : 'dev';
 const children = ['@nexo/tickets', '@nexo/web'].map((name) =>
-  spawn('npm', ['run', script, '-w', name], { cwd: root, stdio: 'inherit', env: process.env }),
+  spawn('npm', ['run', script, '-w', name], { cwd: root, stdio: 'inherit', env: process.env, shell: process.platform === 'win32' }),
 );
 
 let stopping = false;

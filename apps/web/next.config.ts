@@ -10,6 +10,7 @@ const config: NextConfig = {
   transpilePackages: ['@nexo/agent', '@nexo/domain'],
   serverExternalPackages: ['@mastra/core'],
   devIndicators: false,
+  agentRules: false,
 };
 
 export default config;

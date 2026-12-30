@@ -137,4 +137,6 @@ export type TurnEvent =
   | { type: 'step'; step: Step }
   | { type: 'decision'; decision: Decision }
   | { type: 'delta'; text: string }
+  /** O texto mostrado até aqui era de um passo intermediário e vai ser substituído. */
+  | { type: 'text-reset' }
   | { type: 'final'; result: TurnResult };

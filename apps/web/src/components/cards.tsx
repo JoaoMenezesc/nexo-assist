@@ -31,12 +31,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export function TicketCard({ ticket, compact = false }: { ticket: TicketView; compact?: boolean }) {
   return (
     <article className="rounded-xl border border-line bg-white p-4">
-      <header className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      <header>
+        <div className="flex items-center justify-between gap-3">
           <p className="font-mono text-xs text-muted">{ticket.id}</p>
-          <h4 className="mt-0.5 text-sm font-semibold">{ticket.title}</h4>
+          <StatusBadge ticket={ticket} />
         </div>
-        <StatusBadge ticket={ticket} />
+        <h4 className="mt-1 text-sm font-semibold">{ticket.title}</h4>
       </header>
       {!compact && <p className="mt-2 text-sm text-muted">{ticket.description}</p>}
       <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-line pt-3">

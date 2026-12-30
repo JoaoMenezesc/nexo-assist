@@ -142,15 +142,6 @@ export class TicketRepository {
     return this.get(actor, ticket.id);
   }
 
-  setStatus(actor: Actor, id: string, status: TicketStatus, note: string): Ticket {
-    if (actor.role !== 'analyst') throw new DomainError('forbidden', 'Só analistas mudam o status.');
-    const ticket = this.get(actor, id);
-    const iso = this.now().toISOString();
-    this.db.prepare('UPDATE tickets SET status = ?, updated_at = ?, resolved_at = ? WHERE id = ?').run(status, iso, status === 'resolvido' ? iso : null, ticket.id);
-    this.addEvent(ticket.id, status === 'resolvido' ? 'resolvido' : 'nota', note, actor.id, iso);
-    return this.get(actor, ticket.id);
-  }
-
   private addEvent(ticketId: string, kind: TicketEvent['kind'], text: string, author: string, createdAt: string): void {
     this.db.prepare('INSERT INTO ticket_events (ticket_id, kind, text, author, created_at) VALUES (?, ?, ?, ?, ?)').run(ticketId, kind, text, author, createdAt);
   }

@@ -10,3 +10,4 @@ data/
 coverage
 .mastra
 *.tsbuildinfo
+next-env.d.ts

@@ -55,7 +55,7 @@ export interface Ticket {
 export interface TicketEvent {
   id: number;
   ticketId: string;
-  kind: 'criado' | 'atualizado' | 'reaberto' | 'transferido' | 'resolvido' | 'nota';
+  kind: 'criado' | 'atualizado' | 'reaberto' | 'transferido';
   text: string;
   author: string;
   createdAt: string;
